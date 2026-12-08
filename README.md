@@ -4,8 +4,8 @@
 
 | Репозиторій | Роль |
 |---|---|
-| [ipc-auth-app](../ipc-auth-app) | **Auth**: «сервер», тримає сесію користувача |
-| [ipc-shop-app](../ipc-shop-app) | **Shop**: «клієнт», входить без пароля через Auth |
+| [ipc-auth-app](https://github.com/GermanQQ/ipc-auth-app) | **Auth**: «сервер», тримає сесію користувача |
+| [ipc-shop-app](https://github.com/GermanQQ/ipc-shop-app) | **Shop**: «клієнт», входить без пароля через Auth |
 | **ipc-bridge** (цей) | нативний код IPC і контракт між ними |
 
 ## Сценарій: single sign-on між застосунками
@@ -71,5 +71,5 @@ test/                             юніт-тести Dart-частини
 dependencies:
   ipc_bridge:
     git:
-      url: https://github.com/<user>/ipc-bridge.git
+      url: https://github.com/GermanQQ/ipc-bridge.git
 ```
