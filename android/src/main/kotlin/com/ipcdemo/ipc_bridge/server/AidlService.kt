@@ -1,4 +1,4 @@
-package com.ipcdemo.ipc_bridge
+package com.ipcdemo.ipc_bridge.server
 
 import android.app.Service
 import android.content.Intent
@@ -7,19 +7,22 @@ import android.os.IBinder
 import android.os.Process
 import android.os.RemoteCallbackList
 import android.os.RemoteException
+import com.ipcdemo.ipc_bridge.IIpcCallback
+import com.ipcdemo.ipc_bridge.IIpcService
+import com.ipcdemo.ipc_bridge.common.IpcEventBus
 
 /**
  * TWO-WAY IPC через AIDL (живе в Auth).
- * Сценарій: Shop викликає getToken() як звичайний метод, але виконується він у процесі Auth.
- * Через IIpcCallback Auth сам повідомляє всіх клієнтів про login / logout.
+ * Сценарій: Shop викликає getToken() як звичайний метод, а виконується він у процесі Auth.
+ * Через IIpcCallback Auth сам повідомляє всіх клієнтів про login / logout (push).
  *
- * AIDL генерує Stub (серверна частина) і Proxy (клієнтська) для IIpcService.
- * Методи виконуються в пулі Binder-потоків, тобто паралельно: потокобезпечність на нас.
+ * З IIpcService.aidl Gradle генерує Stub (реалізуємо тут, на сервері) і Proxy (його отримує клієнт).
+ * Методи Stub виконуються в пулі Binder-потоків, тобто паралельно: потокобезпечність на нас.
  */
 class AidlService : Service() {
 
     companion object {
-        /** RemoteCallbackList сама прибирає callback-и мертвих клієнтів (linkToDeath). */
+        /** RemoteCallbackList сама прибирає callback-и мертвих клієнтів (через linkToDeath). */
         private val callbacks = RemoteCallbackList<IIpcCallback>()
 
         /** Розіслати подію всім підключеним клієнтам. Повертає їх кількість. */
@@ -31,7 +34,7 @@ class AidlService : Service() {
                     try {
                         callbacks.getBroadcastItem(i).onEvent(message)
                     } catch (e: RemoteException) {
-                        // клієнт уже зник
+                        // Клієнт уже зник: RemoteCallbackList прибере його сама.
                     }
                 }
             } finally {
@@ -42,10 +45,11 @@ class AidlService : Service() {
     }
 
     private val binder = object : IIpcService.Stub() {
+
         override fun getPid(): Int = Process.myPid()
 
         override fun getToken(clientApp: String?): String? {
-            // Binder.getCallingUid() — справжній UID відправника, його не підробити.
+            // Binder.getCallingUid() — справжній UID відправника, його не підробити (на відміну від clientApp).
             // Саме за ним реальний брокер вирішує, чи можна видати токен цьому застосунку.
             val caller = packageManager.getNameForUid(Binder.getCallingUid())
             val token = SessionStore.token(this@AidlService)
@@ -54,11 +58,11 @@ class AidlService : Service() {
         }
 
         override fun registerCallback(cb: IIpcCallback?) {
-            if (cb != null) callbacks.register(cb)
+            cb?.let(callbacks::register)
         }
 
         override fun unregisterCallback(cb: IIpcCallback?) {
-            if (cb != null) callbacks.unregister(cb)
+            cb?.let(callbacks::unregister)
         }
     }
 

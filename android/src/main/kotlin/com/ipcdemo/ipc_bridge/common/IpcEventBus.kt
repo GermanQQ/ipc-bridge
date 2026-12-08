@@ -1,15 +1,17 @@
-package com.ipcdemo.ipc_bridge
+package com.ipcdemo.ipc_bridge.common
 
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.EventChannel
 
 /**
- * Міст «native → Dart». BroadcastReceiver і Service створює система, а не наш плагін,
- * тому їм потрібна статична точка, куди скласти подію.
- * Якщо Flutter ще не слухає (застосунок тільки стартує), події буферизуються.
+ * Міст «native → Dart» (EventChannel `ipc_bridge/events`).
+ *
+ * BroadcastReceiver і Service створює система, а не плагін, тому їм потрібна статична точка,
+ * куди скласти подію. Якщо Dart ще не слухає (застосунок тільки стартує), події буферизуються.
  */
 object IpcEventBus : EventChannel.StreamHandler {
+
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
     private val buffer = ArrayList<Map<String, Any?>>()
@@ -24,12 +26,9 @@ object IpcEventBus : EventChannel.StreamHandler {
         sink = null
     }
 
-    /** Можна викликати з будь-якого потоку: доставка завжди на main thread. */
+    /** Можна викликати з будь-якого потоку: у Dart подія завжди йде з main thread. */
     fun emit(type: String, data: Map<String, Any?> = emptyMap()) {
         val payload = HashMap<String, Any?>(data).apply { put("type", type) }
-        main.post {
-            val s = sink
-            if (s != null) s.success(payload) else buffer.add(payload)
-        }
+        main.post { sink?.success(payload) ?: buffer.add(payload) }
     }
 }

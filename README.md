@@ -25,30 +25,38 @@ receiver і сервіси оголошені тільки в Auth.
 ## Що всередині
 
 ```
-lib/ipc_bridge.dart              Dart API (MethodChannel + EventChannel) і IpcIds
+lib/
+  ipc_bridge.dart                 публічний API (експортує src/)
+  src/ipc_bridge_api.dart         IpcBridge: MethodChannel + EventChannel, типізовані відповіді
+  src/ipc_ids.dart                спільні ідентифікатори (пакети, bundle id, schemes, ключі)
+  src/ipc_event.dart              події від native, AuthPush (login / logout)
+  src/ipc_log.dart                журнал викликів для демо
+
 android/src/main/
-  aidl/.../IIpcService.aidl      контракт AIDL: getPid(), getToken(), register/unregisterCallback
-  aidl/.../IIpcCallback.aidl     oneway-callback: Auth → клієнти ("login:<акаунт>", "logout")
-  kotlin/.../IpcContract.kt      спільні рядки й коди
-  kotlin/.../SessionStore.kt     сесія Auth (приватні SharedPreferences)
-  kotlin/.../IpcBroadcastReceiver.kt   one-way: LOGOUT → «вийти всюди»
-  kotlin/.../MessengerService.kt       two-way: «хто залогінений?» через replyTo
-  kotlin/.../AidlService.kt            two-way: getToken() + push клієнтам
-  kotlin/.../IpcBridgePlugin.kt        клієнтська частина: send, bind, launch, openUrl
-  kotlin/.../IpcEventBus.kt            native → Dart події
-ios/.../IpcBridgePlugin.swift    URL scheme, App Groups, Darwin notifications, Keychain sharing
+  aidl/.../IIpcService.aidl       контракт AIDL: getPid(), getToken(), register/unregisterCallback
+  aidl/.../IIpcCallback.aidl      oneway-callback: Auth → клієнти
+  kotlin/.../IpcBridgePlugin.kt   маршрутизація викликів із Dart
+  kotlin/.../common/              IpcContract (спільні рядки й коди), IpcEventBus (native → Dart)
+  kotlin/.../client/              те, що робить Shop: AppLauncher, MessengerClient, AidlClient, ServiceBinder
+  kotlin/.../server/              компоненти Auth: IpcBroadcastReceiver, MessengerService, AidlService, SessionStore
+
+ios/ipc_bridge/Sources/ipc_bridge/
+  IpcBridgePlugin.swift           маршрутизація, URL scheme, Darwin notifications
+  SharedStorage.swift             AppGroupStore і KeychainStore
+
+test/                             юніт-тести Dart-частини
 ```
 
 ## Механізми і де вони в коді
 
 | Механізм | Платформа | Навіщо в сценарії | Код |
 |---|---|---|---|
-| Відкрити інший застосунок, deep link | обидві | «Увійти через Auth» і повернення з токеном | `launchApp`, `openUrl`, `<queries>`, `LSApplicationQueriesSchemes` |
-| Broadcast (one-way) | Android | «Вийти всюди» | `IpcBroadcastReceiver`, `sendLogoutBroadcast` |
-| Messenger (two-way) | Android | «Хто залогінений?» | `MessengerService`, `messengerWhoIsLoggedIn` |
-| AIDL (two-way + push) | Android | `getToken()` і підписка на logout | `IIpcService.aidl`, `AidlService`, `aidlGetToken` |
-| Keychain sharing | iOS | токен для всіх застосунків одного Team ID | `keychainWrite` / `keychainRead` |
-| App Groups + Darwin notification | iOS | акаунт у спільному контейнері і сигнал «змінилось» | `appGroupWrite` / `appGroupRead`, `postDarwinNotification` |
+| Відкрити інший застосунок, deep link | обидві | «Увійти через Auth» і повернення з токеном | `client/AppLauncher`, `<queries>`, `LSApplicationQueriesSchemes` |
+| Broadcast (one-way) | Android | «Вийти всюди» | `server/IpcBroadcastReceiver`, `client/AppLauncher.sendLogoutBroadcast` |
+| Messenger (two-way) | Android | «Хто залогінений?» | `server/MessengerService`, `client/MessengerClient` |
+| AIDL (two-way + push) | Android | `getToken()` і підписка на logout | `IIpcService.aidl`, `server/AidlService`, `client/AidlClient` |
+| Keychain sharing | iOS | токен для всіх застосунків одного Team ID | `KeychainStore` |
+| App Groups + Darwin notification | iOS | акаунт у спільному контейнері і сигнал «змінилось» | `AppGroupStore`, `observeDarwin` |
 
 ## Безпека
 

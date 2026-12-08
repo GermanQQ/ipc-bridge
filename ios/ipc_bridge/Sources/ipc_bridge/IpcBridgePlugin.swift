@@ -1,6 +1,5 @@
 import Flutter
 import UIKit
-import Security
 
 /// iOS-частина мосту Dart ↔ native.
 ///
@@ -12,9 +11,13 @@ import Security
 ///  • Darwin notifications — системний сигнал між процесами, без даних.
 public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
+  private let appGroup = AppGroupStore()
+  private let keychain = KeychainStore()
+
   private var sink: FlutterEventSink?
+  /// Події, що прийшли до того, як Dart почав слухати EventChannel.
   private var buffer: [[String: Any]] = []
-  private var observedNames = Set<String>()
+  private var observedDarwinNames = Set<String>()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = IpcBridgePlugin()
@@ -24,7 +27,7 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     events.setStreamHandler(instance)
   }
 
-  // MARK: - EventChannel
+  // MARK: - EventChannel (native → Dart)
 
   public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     sink = events
@@ -38,7 +41,7 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     return nil
   }
 
-  func emit(_ type: String, _ data: [String: Any] = [:]) {
+  private func emit(_ type: String, _ data: [String: Any] = [:]) {
     var payload = data
     payload["type"] = type
     DispatchQueue.main.async {
@@ -46,24 +49,24 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  // MARK: - MethodChannel
+  // MARK: - MethodChannel (Dart → native)
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
-    let str: (String) -> String = { args[$0] as? String ?? "" }
+    let arg: (String) -> String = { args[$0] as? String ?? "" }
 
     switch call.method {
     case "pid":
       result(Int(ProcessInfo.processInfo.processIdentifier))
 
-    // ───────────── Відкрити інший застосунок ─────────────
+    // ── Відкрити інший застосунок ──
     case "canOpenUrl":
-      // Повертає true лише для схем, перелічених у LSApplicationQueriesSchemes (Info.plist).
-      guard let url = URL(string: str("url")) else { return result(false) }
+      // true лише для схем, перелічених у LSApplicationQueriesSchemes (Info.plist).
+      guard let url = URL(string: arg("url")) else { return result(false) }
       result(UIApplication.shared.canOpenURL(url))
 
     case "openUrl":
-      guard let url = URL(string: str("url")) else { return result(false) }
+      guard let url = URL(string: arg("url")) else { return result(false) }
       UIApplication.shared.open(url, options: [:]) { ok in result(ok) }
 
     case "launchApp":
@@ -72,153 +75,68 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         message: "На iOS немає публічного API, щоб запустити застосунок за bundle id. Лише URL scheme або Universal Link.",
         details: nil))
 
-    // ───────────── App Groups ─────────────
+    // ── App Groups ──
     case "appGroupWrite":
-      appGroupWrite(key: str("key"), value: str("value"), result: result)
+      respond(result) { try appGroup.write(key: arg("key"), value: arg("value")) }
 
     case "appGroupRead":
-      appGroupRead(key: str("key"), result: result)
+      respond(result) { try appGroup.read(key: arg("key")) }
 
-    // ───────────── Darwin notifications ─────────────
+    // ── Darwin notifications ──
     case "postDarwinNotification":
       CFNotificationCenterPostNotification(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName(str("name") as CFString),
-        nil, nil, true)
+        CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(arg("name") as CFString), nil, nil, true)
       result(nil)
 
     case "observeDarwinNotification":
-      observeDarwin(str("name"))
+      observeDarwin(arg("name"))
       result(nil)
 
-    // ───────────── Keychain sharing ─────────────
+    // ── Keychain sharing ──
     case "keychainWrite":
-      keychainWrite(key: str("key"), value: str("value"), result: result)
+      respond(result) { try keychain.write(key: arg("key"), value: arg("value")) }
 
     case "keychainRead":
-      keychainRead(key: str("key"), result: result)
+      respond(result) { try keychain.read(key: arg("key")) }
 
     case "keychainAccessGroup":
-      result(keychainGroup ?? "(не задано, буде використано групу за замовчуванням)")
+      result(keychain.accessGroup ?? "(не задано, використовується група за замовчуванням)")
 
     default:
-      // Android-only методи (broadcast, Messenger, AIDL) на iOS просто не існують.
+      // Android-only методи (Broadcast, Messenger, AIDL, сесія Auth) на iOS не існують.
       result(FlutterMethodNotImplemented)
     }
   }
 
-  // MARK: - App Groups
-
-  /// Ідентифікатор групи береться з Info.plist (ключ IpcAppGroupId), а дозвіл на нього —
-  /// з entitlement com.apple.security.application-groups.
-  private var appGroupId: String {
-    Bundle.main.object(forInfoDictionaryKey: "IpcAppGroupId") as? String ?? "group.com.ipcdemo.shared"
-  }
-
-  private func sharedFileURL() -> URL? {
-    // nil означає: entitlement для цієї групи відсутній.
-    FileManager.default
-      .containerURL(forSecurityApplicationGroupIdentifier: appGroupId)?
-      .appendingPathComponent("shared_message.txt")
-  }
-
-  private func noAppGroupError() -> FlutterError {
-    FlutterError(
-      code: "NO_APP_GROUP",
-      message: "Контейнер групи \(appGroupId) недоступний. Перевірте capability App Groups у Signing & Capabilities.",
-      details: nil)
-  }
-
-  private func appGroupWrite(key: String, value: String, result: FlutterResult) {
-    guard let file = sharedFileURL() else { return result(noAppGroupError()) }
-    UserDefaults(suiteName: appGroupId)?.set(value, forKey: key)
+  /// Значення → result(value), IpcError → result(FlutterError).
+  private func respond(_ result: FlutterResult, _ body: () throws -> Any?) {
     do {
-      try value.write(to: file, atomically: true, encoding: .utf8)
-      result(file.path)
+      result(try body())
+    } catch let e as IpcError {
+      result(e.flutter)
     } catch {
-      result(FlutterError(code: "IO", message: error.localizedDescription, details: nil))
+      result(FlutterError(code: "ERROR", message: error.localizedDescription, details: nil))
     }
-  }
-
-  private func appGroupRead(key: String, result: FlutterResult) {
-    guard let file = sharedFileURL() else { return result(noAppGroupError()) }
-    let fromDefaults = UserDefaults(suiteName: appGroupId)?.string(forKey: key)
-    let fromFile = try? String(contentsOf: file, encoding: .utf8)
-    result(["userDefaults": fromDefaults as Any, "file": fromFile as Any])
   }
 
   // MARK: - Darwin notifications
 
+  /// Підписка на системне сповіщення. Воно доходить, поки застосунок активний;
+  /// якщо застосунок був у фоні, Shop додатково перечитує сховище при поверненні.
   private func observeDarwin(_ name: String) {
-    guard !name.isEmpty, !observedNames.contains(name) else { return }
-    observedNames.insert(name)
+    guard !name.isEmpty, observedDarwinNames.insert(name).inserted else { return }
     // C-callback не може захоплювати контекст, тому передаємо self як «сирий» вказівник.
     let observer = Unmanaged.passUnretained(self).toOpaque()
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(),
       observer,
       { _, observer, name, _, _ in
-        guard let observer = observer, let name = name else { return }
+        guard let observer, let name else { return }
         let plugin = Unmanaged<IpcBridgePlugin>.fromOpaque(observer).takeUnretainedValue()
         plugin.emit("darwin_notification", ["name": name.rawValue as String])
       },
       name as CFString,
       nil,
       .deliverImmediately)
-  }
-
-  // MARK: - Keychain sharing
-
-  private let keychainService = "com.ipcdemo.shared"
-
-  /// Значення з Info.plist: $(AppIdentifierPrefix)com.ipcdemo.shared → «TEAMID.com.ipcdemo.shared».
-  /// Та сама група має бути в entitlement keychain-access-groups обох застосунків.
-  private var keychainGroup: String? {
-    guard let g = Bundle.main.object(forInfoDictionaryKey: "IpcKeychainGroup") as? String, !g.isEmpty else { return nil }
-    return g
-  }
-
-  private func baseQuery(_ key: String) -> [String: Any] {
-    var q: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: keychainService,
-      kSecAttrAccount as String: key,
-    ]
-    if let group = keychainGroup { q[kSecAttrAccessGroup as String] = group }
-    return q
-  }
-
-  private func keychainWrite(key: String, value: String, result: FlutterResult) {
-    let query = baseQuery(key)
-    SecItemDelete(query as CFDictionary)
-    var add = query
-    add[kSecValueData as String] = Data(value.utf8)
-    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    let status = SecItemAdd(add as CFDictionary, nil)
-    status == errSecSuccess ? result(keychainGroup ?? "default group") : result(keychainError(status))
-  }
-
-  private func keychainRead(key: String, result: FlutterResult) {
-    var query = baseQuery(key)
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
-    switch status {
-    case errSecSuccess:
-      result((item as? Data).flatMap { String(data: $0, encoding: .utf8) })
-    case errSecItemNotFound:
-      result(nil)
-    default:
-      result(keychainError(status))
-    }
-  }
-
-  private func keychainError(_ status: OSStatus) -> FlutterError {
-    let text = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
-    let hint = status == errSecMissingEntitlement
-      ? "Немає entitlement keychain-access-groups для \(keychainGroup ?? "-")"
-      : nil
-    return FlutterError(code: "KEYCHAIN_\(status)", message: text, details: hint)
   }
 }

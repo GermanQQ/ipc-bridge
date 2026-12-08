@@ -1,20 +1,24 @@
-package com.ipcdemo.ipc_bridge
+package com.ipcdemo.ipc_bridge.server
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import com.ipcdemo.ipc_bridge.common.IpcContract
+import com.ipcdemo.ipc_bridge.common.IpcEventBus
 
 /**
  * ONE-WAY IPC (живе в Auth). Сценарій: у Shop натиснули «Вийти всюди».
- * Shop шле broadcast і не чекає відповіді; Auth завершує сесію і через AIDL-callback
+ *
+ * Shop шле broadcast і не чекає відповіді. Auth завершує сесію і через AIDL-callback
  * повідомляє про це всі підключені застосунки.
  *
  * Receiver оголошений у маніфесті Auth, тому система підніме процес Auth, навіть якщо він не запущений.
- * Важливо: EXTRA_SENDER — це те, що відправник сам про себе написав. Довіряти йому не можна,
- * захист дає android:permission (signature) у маніфесті.
+ * EXTRA_SENDER відправник пише сам про себе, тож довіряти йому не можна: захист дає
+ * android:permission (signature) у маніфесті.
  */
 class IpcBroadcastReceiver : BroadcastReceiver() {
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != IpcContract.ACTION_LOGOUT) return
 
