@@ -2,12 +2,7 @@ package com.ipcdemo.ipc_bridge.server
 
 import android.content.Context
 
-/**
- * Сесія користувача, якою володіє Auth.
- *
- * Лежить у приватних SharedPreferences Auth: інший застосунок прочитати їх напряму не може
- * (пісочниця Android), тільки попросити через IPC. Саме тому Shop ходить у Auth через Messenger / AIDL.
- */
+/** Сесія Auth у приватних SharedPreferences: іншим застосункам доступна лише через IPC. */
 object SessionStore {
 
     private const val PREFS = "auth_session"

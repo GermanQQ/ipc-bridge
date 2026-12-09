@@ -6,15 +6,11 @@ import android.content.Intent
 import android.content.ServiceConnection
 
 /**
- * bindService до сервісу іншого застосунку. Спільний крок для Messenger і AIDL.
- *
- * Що може піти не так:
- *  - немає <queries> у маніфесті (Android 11+): сервіс «невидимий», bindService поверне false;
- *  - немає signature-дозволу: SecurityException.
+ * bindService до сервісу іншого застосунку (Messenger і AIDL).
+ * Без <queries> поверне false, без signature-дозволу кине SecurityException.
  */
 internal object ServiceBinder {
 
-    /** @return Result.success(true), якщо система прийняла запит на підключення. */
     fun bind(context: Context, target: String, serviceClass: String, connection: ServiceConnection): Result<Boolean> =
         runCatching {
             val intent = Intent().setComponent(ComponentName(target, serviceClass))

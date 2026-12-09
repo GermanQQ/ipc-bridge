@@ -15,13 +15,8 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Вхідна точка плагіна: маршрутизує виклики з Dart (MethodChannel `ipc_bridge/methods`)
- * у відповідні класи. Сам плагін IPC не робить.
- *
- * Структура пакета:
- *  - common/  контракт і міст подій у Dart;
- *  - client/  те, що робить Shop: launch, broadcast, Messenger- і AIDL-клієнти;
- *  - server/  компоненти Auth, які система викликає з інших процесів, і сесія.
+ * Маршрутизує виклики з Dart у класи пакета.
+ * client/ — код Shop, server/ — компоненти Auth, common/ — контракт і події в Dart.
  */
 class IpcBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
@@ -54,7 +49,7 @@ class IpcBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         when (call.method) {
             "pid" -> result.success(Process.myPid())
 
-            // ── Сесія (викликає тільки Auth). Зміни одразу пушимо підписаним клієнтам через AIDL. ──
+            // Auth: сесія; зміна одразу йде push-ем AIDL-клієнтам
             "sessionSet" -> {
                 val account = call.require<String>("account")
                 SessionStore.save(context, account, call.require("token"))
@@ -68,23 +63,17 @@ class IpcBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 mapOf("account" to SessionStore.account(context), "token" to SessionStore.token(context))
             )
 
-            // ── Відкрити інший застосунок / deep link ──
+            // Shop
             "launchApp" -> result.success(launcher.launch(call.require("package")))
             "openUrl" -> result.success(launcher.openUrl(call.require("url")))
             "canOpenUrl" -> result.success(launcher.canOpenUrl(call.require("url")))
-
-            // ── Broadcast (one-way) ──
             "sendLogoutBroadcast" -> {
                 launcher.sendLogoutBroadcast(call.require("package"))
                 result.success(null)
             }
-
-            // ── Messenger (two-way) ──
             "messengerConnect" -> result.from(messenger.connect(call.require("package")))
             "messengerDisconnect" -> { messenger.disconnect(); result.success(null) }
             "messengerWhoIsLoggedIn" -> messenger.askWhoIsLoggedIn { result.from(it) }
-
-            // ── AIDL (two-way + push) ──
             "aidlConnect" -> result.from(aidl.connect(call.require("package")))
             "aidlDisconnect" -> { aidl.disconnect(); result.success(null) }
             "aidlGetToken" -> aidl.getToken { result.from(it) }
@@ -97,7 +86,7 @@ class IpcBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 private fun <T> MethodCall.require(key: String): T =
     argument<T>(key) ?: throw IllegalArgumentException("Не передано аргумент «$key»")
 
-/** Kotlin Result → відповідь у Dart: значення або PlatformException з кодом за типом помилки. */
+/** Kotlin Result → значення або PlatformException з кодом за типом помилки. */
 private fun MethodChannel.Result.from(result: kotlin.Result<Any?>) {
     result
         .onSuccess { success(it) }

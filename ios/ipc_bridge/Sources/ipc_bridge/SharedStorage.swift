@@ -2,102 +2,59 @@ import Flutter
 import Foundation
 import Security
 
-/// Помилка, яку можна віддати в Dart як FlutterError.
 struct IpcError: Error {
   let code: String
   let message: String
-  var details: String? = nil
 
-  var flutter: FlutterError { FlutterError(code: code, message: message, details: details) }
+  var flutter: FlutterError { FlutterError(code: code, message: message, details: nil) }
 }
 
-// MARK: - App Groups
+// MARK: - App Group
 
-/// Спільний контейнер для застосунків одного Team ID.
-///
-/// Ідентифікатор групи береться з Info.plist (ключ `IpcAppGroupId`), а дозвіл на неї —
-/// з entitlement `com.apple.security.application-groups`. Пишемо і в UserDefaults(suiteName:),
-/// і у файл, щоб показати обидва способи.
+/// Спільний UserDefaults застосунків з одним Team ID.
+/// Потрібно: entitlement `com.apple.security.application-groups` = IpcAppGroupId з Info.plist.
 struct AppGroupStore {
+  let groupId = Bundle.main.object(forInfoDictionaryKey: "IpcAppGroupId") as? String ?? "group.com.ipcdemo.shared"
 
-  let groupId: String = Bundle.main.object(forInfoDictionaryKey: "IpcAppGroupId") as? String
-    ?? "group.com.ipcdemo.shared"
-
-  private var defaults: UserDefaults? { UserDefaults(suiteName: groupId) }
-
-  /// nil означає, що entitlement для цієї групи відсутній.
-  private var fileURL: URL? {
-    FileManager.default
-      .containerURL(forSecurityApplicationGroupIdentifier: groupId)?
-      .appendingPathComponent("shared_message.txt")
+  func write(key: String, value: String) throws {
+    try defaults().set(value, forKey: key)
   }
 
-  /// Повертає шлях до файлу в контейнері групи.
-  func write(key: String, value: String) throws -> String {
-    guard let file = fileURL else { throw noGroup }
-    defaults?.set(value, forKey: key)
-    do {
-      try value.write(to: file, atomically: true, encoding: .utf8)
-    } catch {
-      throw IpcError(code: "IO", message: error.localizedDescription)
-    }
-    return file.path
+  func read(key: String) throws -> String? {
+    try defaults().string(forKey: key)
   }
 
-  func read(key: String) throws -> [String: Any] {
-    guard let file = fileURL else { throw noGroup }
-    return [
-      "userDefaults": defaults?.string(forKey: key) as Any,
-      "file": (try? String(contentsOf: file, encoding: .utf8)) as Any,
-    ]
-  }
-
-  private var noGroup: IpcError {
-    IpcError(
-      code: "NO_APP_GROUP",
-      message: "Контейнер групи \(groupId) недоступний. Перевірте capability App Groups у Signing & Capabilities.")
+  private func defaults() throws -> UserDefaults {
+    guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId) != nil,
+          let defaults = UserDefaults(suiteName: groupId)
+    else { throw IpcError(code: "NO_APP_GROUP", message: "Немає entitlement App Groups для \(groupId)") }
+    return defaults
   }
 }
 
-// MARK: - Keychain sharing
+// MARK: - Keychain
 
 /// Спільна keychain access group.
-///
-/// Група з Info.plist (`IpcKeychainGroup` = `$(AppIdentifierPrefix)com.ipcdemo.shared`) після збірки
-/// перетворюється на `TEAMID.com.ipcdemo.shared`. Та сама група має бути в entitlement
-/// `keychain-access-groups` обох застосунків, інакше SecItem* поверне errSecMissingEntitlement.
+/// Потрібно: entitlement `keychain-access-groups` = IpcKeychainGroup з Info.plist
+/// (`$(AppIdentifierPrefix)com.ipcdemo.shared` → `TEAMID.com.ipcdemo.shared`).
 struct KeychainStore {
-
   private let service = "com.ipcdemo.shared"
+  private let accessGroup = Bundle.main.object(forInfoDictionaryKey: "IpcKeychainGroup") as? String
 
-  let accessGroup: String? = {
-    guard let g = Bundle.main.object(forInfoDictionaryKey: "IpcKeychainGroup") as? String, !g.isEmpty else {
-      return nil
-    }
-    return g
-  }()
-
-  /// Повертає назву групи, у яку записали.
-  func write(key: String, value: String) throws -> String {
+  func write(key: String, value: String) throws {
     let query = baseQuery(key)
-    SecItemDelete(query as CFDictionary)  // upsert: видаляємо старий запис, якщо був
-
+    SecItemDelete(query as CFDictionary)
     var add = query
     add[kSecValueData as String] = Data(value.utf8)
-    // Доступно і у фоні після першого розблокування пристрою.
     add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-
     let status = SecItemAdd(add as CFDictionary, nil)
     guard status == errSecSuccess else { throw error(status) }
-    return accessGroup ?? "default group"
   }
 
-  /// nil, якщо запису немає.
   func read(key: String) throws -> String? {
     var query = baseQuery(key)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
-
     var item: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &item)
     switch status {
@@ -113,15 +70,11 @@ struct KeychainStore {
       kSecAttrService as String: service,
       kSecAttrAccount as String: key,
     ]
-    if let group = accessGroup { query[kSecAttrAccessGroup as String] = group }
+    if let accessGroup, !accessGroup.isEmpty { query[kSecAttrAccessGroup as String] = accessGroup }
     return query
   }
 
   private func error(_ status: OSStatus) -> IpcError {
-    let text = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
-    let hint = status == errSecMissingEntitlement
-      ? "Немає entitlement keychain-access-groups для \(accessGroup ?? "-")"
-      : nil
-    return IpcError(code: "KEYCHAIN_\(status)", message: text, details: hint)
+    IpcError(code: "KEYCHAIN_\(status)", message: (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)")
   }
 }

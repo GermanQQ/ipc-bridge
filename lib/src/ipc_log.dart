@@ -1,20 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Що за запис у журналі. Кожен застосунок малює типи по-своєму.
-enum IpcLogKind {
-  /// Ми викликали native / інший застосунок, і виклик вдався.
-  outgoing,
-
-  /// Подія прийшла ззовні: push, запит від іншого застосунку, deep link.
-  incoming,
-
-  /// Зміна стану сесії.
-  state,
-
-  /// Помилка виклику.
-  error,
-}
+enum IpcLogKind { outgoing, incoming, state, error }
 
 @immutable
 class IpcLogEntry {
@@ -30,7 +17,7 @@ class IpcLogEntry {
   }
 }
 
-/// Журнал IPC: нові записи зверху, не більше [capacity].
+/// Журнал викликів для екрана демо. Нові записи зверху.
 class IpcLog extends ValueNotifier<List<IpcLogEntry>> {
   IpcLog({this.capacity = 200}) : super(const []);
 
@@ -38,8 +25,7 @@ class IpcLog extends ValueNotifier<List<IpcLogEntry>> {
 
   void add(IpcLogKind kind, String text) => value = [IpcLogEntry(kind, text), ...value].take(capacity).toList();
 
-  /// Виконує виклик у native і пише в журнал результат або помилку.
-  /// Повертає null, якщо виклик не вдався, тож UI не треба обгортати кожну дію в try/catch.
+  /// Виконує [action] і пише результат або помилку. При помилці повертає null.
   Future<T?> call<T>(String label, Future<T> Function() action) async {
     try {
       final result = await action();

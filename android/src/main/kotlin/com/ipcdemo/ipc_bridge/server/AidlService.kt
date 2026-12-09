@@ -12,20 +12,16 @@ import com.ipcdemo.ipc_bridge.IIpcService
 import com.ipcdemo.ipc_bridge.common.IpcEventBus
 
 /**
- * TWO-WAY IPC через AIDL (живе в Auth).
- * Сценарій: Shop викликає getToken() як звичайний метод, а виконується він у процесі Auth.
- * Через IIpcCallback Auth сам повідомляє всіх клієнтів про login / logout (push).
- *
- * З IIpcService.aidl Gradle генерує Stub (реалізуємо тут, на сервері) і Proxy (його отримує клієнт).
- * Методи Stub виконуються в пулі Binder-потоків, тобто паралельно: потокобезпечність на нас.
+ * AIDL-сервер (Auth): getToken() і push через IIpcCallback.
+ * Методи Stub виконуються паралельно в пулі Binder-потоків.
  */
 class AidlService : Service() {
 
     companion object {
-        /** RemoteCallbackList сама прибирає callback-и мертвих клієнтів (через linkToDeath). */
+        /** Сама прибирає колбеки завершених клієнтів (linkToDeath). */
         private val callbacks = RemoteCallbackList<IIpcCallback>()
 
-        /** Розіслати подію всім підключеним клієнтам. Повертає їх кількість. */
+        /** Повертає кількість клієнтів. */
         @Synchronized
         fun pushToClients(message: String): Int {
             val count = callbacks.beginBroadcast()
@@ -33,8 +29,7 @@ class AidlService : Service() {
                 for (i in 0 until count) {
                     try {
                         callbacks.getBroadcastItem(i).onEvent(message)
-                    } catch (e: RemoteException) {
-                        // Клієнт уже зник: RemoteCallbackList прибере його сама.
+                    } catch (_: RemoteException) {
                     }
                 }
             } finally {
@@ -49,8 +44,7 @@ class AidlService : Service() {
         override fun getPid(): Int = Process.myPid()
 
         override fun getToken(clientApp: String?): String? {
-            // Binder.getCallingUid() — справжній UID відправника, його не підробити (на відміну від clientApp).
-            // Саме за ним реальний брокер вирішує, чи можна видати токен цьому застосунку.
+            // Справжній UID того, хто викликає. На відміну від clientApp, його не підробити.
             val caller = packageManager.getNameForUid(Binder.getCallingUid())
             val token = SessionStore.token(this@AidlService)
             IpcEventBus.emit("aidl_get_token", mapOf("caller" to caller, "issued" to (token != null)))

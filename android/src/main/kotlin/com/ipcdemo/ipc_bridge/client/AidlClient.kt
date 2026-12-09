@@ -13,10 +13,8 @@ import com.ipcdemo.ipc_bridge.common.IpcEventBus
 import java.util.concurrent.Executors
 
 /**
- * Клієнт AIDL (живе в Shop): getToken() і підписка на push від Auth.
- *
- * Виклики через Binder синхронні: потік клієнта блокується, поки Auth не поверне результат.
- * Тому робимо їх на окремому потоці, а результат повертаємо на main thread.
+ * AIDL-клієнт (Shop): getToken() і підписка на push від Auth.
+ * Binder-виклик блокує потік, тому виклики йдуть на [io], результат — на main.
  */
 internal class AidlClient(private val context: Context) {
 
@@ -26,7 +24,7 @@ internal class AidlClient(private val context: Context) {
     private var service: IIpcService? = null
     private var connection: ServiceConnection? = null
 
-    /** Stub на боці Shop: Auth викликає його через Binder, щоб повідомити про login / logout. */
+    /** Auth викликає цей Stub, щоб надіслати login / logout. */
     private val callback = object : IIpcCallback.Stub() {
         override fun onEvent(message: String?) {
             IpcEventBus.emit("aidl_push", mapOf("message" to message))
@@ -37,7 +35,7 @@ internal class AidlClient(private val context: Context) {
         if (service != null) return Result.success(true)
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                // asInterface: у тому ж процесі поверне сам об'єкт, в іншому — Proxy, що ходить через Binder.
+                // В іншому процесі asInterface повертає Proxy.
                 val remote = IIpcService.Stub.asInterface(binder ?: return)
                 service = remote
                 io.execute {

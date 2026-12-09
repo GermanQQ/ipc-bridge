@@ -1,21 +1,14 @@
 import Flutter
 import UIKit
 
-/// iOS-частина мосту Dart ↔ native.
-///
-/// На iOS між застосунками немає Broadcast, Service чи Binder: кожен застосунок живе
-/// у своїй пісочниці, а у фоні його процес призупиняється. Apple дозволяє лише:
-///  • URL schemes / Universal Links — відкрити інший застосунок і передати параметри;
-///  • App Groups — спільний контейнер (файли, UserDefaults) для застосунків одного Team ID;
-///  • Keychain sharing — спільна access group у Keychain;
-///  • Darwin notifications — системний сигнал між процесами, без даних.
+/// iOS-частина плагіна. Між застосунками на iOS доступні лише:
+/// URL scheme, App Group, Keychain sharing і Darwin notification.
 public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private let appGroup = AppGroupStore()
   private let keychain = KeychainStore()
 
   private var sink: FlutterEventSink?
-  /// Події, що прийшли до того, як Dart почав слухати EventChannel.
   private var buffer: [[String: Any]] = []
   private var observedDarwinNames = Set<String>()
 
@@ -59,9 +52,7 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case "pid":
       result(Int(ProcessInfo.processInfo.processIdentifier))
 
-    // ── Відкрити інший застосунок ──
-    case "canOpenUrl":
-      // true лише для схем, перелічених у LSApplicationQueriesSchemes (Info.plist).
+    case "canOpenUrl":  // лише для схем з LSApplicationQueriesSchemes
       guard let url = URL(string: arg("url")) else { return result(false) }
       result(UIApplication.shared.canOpenURL(url))
 
@@ -72,17 +63,15 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case "launchApp":
       result(FlutterError(
         code: "UNSUPPORTED",
-        message: "На iOS немає публічного API, щоб запустити застосунок за bundle id. Лише URL scheme або Universal Link.",
+        message: "На iOS немає API запуску за bundle id, лише URL scheme або Universal Link.",
         details: nil))
 
-    // ── App Groups ──
     case "appGroupWrite":
-      respond(result) { try appGroup.write(key: arg("key"), value: arg("value")) }
+      respond(result) { try appGroup.write(key: arg("key"), value: arg("value")); return nil }
 
     case "appGroupRead":
       respond(result) { try appGroup.read(key: arg("key")) }
 
-    // ── Darwin notifications ──
     case "postDarwinNotification":
       CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(arg("name") as CFString), nil, nil, true)
@@ -92,23 +81,17 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       observeDarwin(arg("name"))
       result(nil)
 
-    // ── Keychain sharing ──
     case "keychainWrite":
-      respond(result) { try keychain.write(key: arg("key"), value: arg("value")) }
+      respond(result) { try keychain.write(key: arg("key"), value: arg("value")); return nil }
 
     case "keychainRead":
       respond(result) { try keychain.read(key: arg("key")) }
 
-    case "keychainAccessGroup":
-      result(keychain.accessGroup ?? "(не задано, використовується група за замовчуванням)")
-
-    default:
-      // Android-only методи (Broadcast, Messenger, AIDL, сесія Auth) на iOS не існують.
+    default:  // Broadcast, Messenger, AIDL є лише на Android
       result(FlutterMethodNotImplemented)
     }
   }
 
-  /// Значення → result(value), IpcError → result(FlutterError).
   private func respond(_ result: FlutterResult, _ body: () throws -> Any?) {
     do {
       result(try body())
@@ -121,11 +104,10 @@ public class IpcBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   // MARK: - Darwin notifications
 
-  /// Підписка на системне сповіщення. Воно доходить, поки застосунок активний;
-  /// якщо застосунок був у фоні, Shop додатково перечитує сховище при поверненні.
+  /// Доходить, лише поки застосунок активний.
   private func observeDarwin(_ name: String) {
     guard !name.isEmpty, observedDarwinNames.insert(name).inserted else { return }
-    // C-callback не може захоплювати контекст, тому передаємо self як «сирий» вказівник.
+    // C-callback без захоплення контексту: self передаємо вказівником.
     let observer = Unmanaged.passUnretained(self).toOpaque()
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(),

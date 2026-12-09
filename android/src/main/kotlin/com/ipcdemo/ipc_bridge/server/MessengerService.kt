@@ -14,13 +14,8 @@ import com.ipcdemo.ipc_bridge.common.IpcContract
 import com.ipcdemo.ipc_bridge.common.IpcEventBus
 
 /**
- * TWO-WAY IPC через Messenger (живе в Auth). Сценарій: Shop питає «хто зараз залогінений?».
- *
- * Messenger — обгортка над Binder, яка складає всі вхідні Message в одну чергу Handler.
- *  + не потрібен AIDL, обробка по одному, тобто потокобезпечно «з коробки»;
- *  − немає типізованого API (лише what + Bundle) і паралельності.
- *
- * Відповідь іде через msg.replyTo — Messenger клієнта, який той передав разом із запитом.
+ * Messenger-сервер (Auth): відповідає на «хто залогінений?» через msg.replyTo.
+ * Усі Message обробляються по одному в черзі Handler.
  */
 class MessengerService : Service() {
 
@@ -51,8 +46,8 @@ class MessengerService : Service() {
         }
         try {
             request.replyTo?.send(reply)
-        } catch (e: RemoteException) {
-            // Клієнт помер, поки ми обробляли запит: для IPC це нормальна ситуація.
+        } catch (_: RemoteException) {
+            // клієнт уже завершився
         }
     }
 }

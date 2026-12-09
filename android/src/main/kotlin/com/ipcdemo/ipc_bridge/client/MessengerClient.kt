@@ -15,10 +15,8 @@ import com.ipcdemo.ipc_bridge.common.IpcEventBus
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Клієнт Messenger (живе в Shop): «хто залогінений в Auth?».
- *
- * Схема: bindService → отримуємо Messenger сервісу → шлемо Message(WHO_IS_LOGGED_IN) з replyTo
- * → сервіс відповідає Message(REPLY) у наш replyMessenger. Запит і відповідь зв'язуємо через id.
+ * Messenger-клієнт (Shop): Message(WHO_IS_LOGGED_IN) з replyTo → Message(REPLY).
+ * Запит і відповідь зв'язані через KEY_REQUEST_ID.
  */
 internal class MessengerClient(private val context: Context) {
 
@@ -29,7 +27,7 @@ internal class MessengerClient(private val context: Context) {
     private val nextRequestId = AtomicInteger(1)
     private val pending = HashMap<Int, (Result<Map<String, Any?>>) -> Unit>()
 
-    /** Сюди Auth надсилає відповіді (msg.replyTo). Обробляється на main thread. */
+    /** Сюди Auth надсилає відповіді (replyTo). */
     private val replyMessenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         if (msg.what != IpcContract.MSG_REPLY) return@Handler false
         val id = msg.data.getInt(IpcContract.KEY_REQUEST_ID)
@@ -53,7 +51,7 @@ internal class MessengerClient(private val context: Context) {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                // Процес Auth помер (наприклад, його вбила система). Після рестарту зв'язок відновиться сам.
+                // Процес Auth завершився; після рестарту зв'язок відновиться сам.
                 service = null
                 IpcEventBus.emit("messenger_disconnected", mapOf("reason" to "процес сервісу завершився"))
             }
@@ -68,7 +66,6 @@ internal class MessengerClient(private val context: Context) {
         service = null
     }
 
-    /** Надсилає запит і чекає відповідь не довше [timeoutMs]. */
     fun askWhoIsLoggedIn(timeoutMs: Long = 5_000, onResult: (Result<Map<String, Any?>>) -> Unit) {
         val target = service ?: return onResult(Result.failure(IllegalStateException("Спершу підключіться до сервісу")))
         val id = nextRequestId.getAndIncrement()

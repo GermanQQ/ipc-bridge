@@ -5,10 +5,8 @@ import android.os.Looper
 import io.flutter.plugin.common.EventChannel
 
 /**
- * Міст «native → Dart» (EventChannel `ipc_bridge/events`).
- *
- * BroadcastReceiver і Service створює система, а не плагін, тому їм потрібна статична точка,
- * куди скласти подію. Якщо Dart ще не слухає (застосунок тільки стартує), події буферизуються.
+ * Події native → Dart (EventChannel `ipc_bridge/events`).
+ * Статичний, бо Service і Receiver створює система. До підписки Dart події буферизуються.
  */
 object IpcEventBus : EventChannel.StreamHandler {
 
@@ -26,7 +24,7 @@ object IpcEventBus : EventChannel.StreamHandler {
         sink = null
     }
 
-    /** Можна викликати з будь-якого потоку: у Dart подія завжди йде з main thread. */
+    /** З будь-якого потоку; у Dart іде з main. */
     fun emit(type: String, data: Map<String, Any?> = emptyMap()) {
         val payload = HashMap<String, Any?>(data).apply { put("type", type) }
         main.post { sink?.success(payload) ?: buffer.add(payload) }
