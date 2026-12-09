@@ -8,6 +8,12 @@
 | [ipc-shop-app](https://github.com/GermanQQ/ipc-shop-app) | **Shop**: «клієнт», входить без пароля через Auth |
 | **ipc-bridge** (цей) | нативний код IPC і контракт між ними |
 
+## Демо
+
+https://github.com/user-attachments/assets/9acaf95d-63df-4961-b7fc-b3d400ef8ba7
+
+*1 хв 44 с: Android (deep link, Messenger, AIDL, broadcast) та iOS (URL scheme, Keychain + App Group, обмеження).*
+
 ## Сценарій: single sign-on між застосунками
 
 Користувач один раз логіниться в Auth. Shop отримує цю сесію через IPC і не питає пароль ще раз.
